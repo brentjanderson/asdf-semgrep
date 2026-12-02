@@ -1,72 +1,58 @@
 #!/usr/bin/env bash
 
-set -e
-set -o pipefail
+set -euo pipefail
 
-ASDF_INSTALL_TYPE=${ASDF_INSTALL_TYPE:-version  }
-TMPDIR=${TMPDIR:-/tmp}
-[ -n "$ASDF_INSTALL_VERSION" ] || (>&2 echo 'Missing ASDF_INSTALL_VERSION' && exit 1)
-[ -n "$ASDF_INSTALL_PATH" ] || (>&2 echo 'Missing ASDF_INSTALL_PATH' && exit 1)
+# shellcheck source-path=SCRIPTDIR/..
+# shellcheck source=lib/utils.bash
+source "$(dirname "$0")/../lib/utils.bash"
 
-install_semgrep_cli() {
-  local install_type=$1
-  local version=$2
-  local install_path=$3
+[ -n "${ASDF_INSTALL_VERSION:-}" ] || fail "ASDF_INSTALL_VERSION is not set"
+[ -n "${ASDF_INSTALL_PATH:-}" ] || fail "ASDF_INSTALL_PATH is not set"
 
-  local bin_install_path="$install_path/bin"
-  local bin_path="${bin_install_path}/semgrep"
+if [ "${ASDF_INSTALL_TYPE:-version}" != "version" ]; then
+  fail "only version installs are supported, not ${ASDF_INSTALL_TYPE}"
+fi
 
-  case $(uname | tr '[:upper:]' '[:lower:]') in
-    linux*)
-      local filename=semgrep-v${version}-ubuntu-16.04.tgz
-      local platform=linux_amd64
-      ;;
-    darwin*)
-      local filename=semgrep-v${version}-osx.zip
-      local platform=macOS_amd64
-      ;;
-    *)
-      local platform=notset
-      ;;
-  esac
+install_semgrep() {
+  local version=$1
+  local install_path=$2
+  local python venv_path
 
-  local old_filename="semgrep_${version}_${platform}"
-  local download_url="$(get_download_url $filename)"
-  local tmp_bin_path="${TMPDIR}/${filename}"
-  local tmp_path="${TMPDIR}/semgrep"
+  python="$(find_python)"
+  venv_path="${install_path}/venv"
 
-  mkdir -p $tmp_path
+  echo "Creating virtualenv with $("$python" --version 2>&1) at ${venv_path}"
+  "$python" -m venv "$venv_path"
 
-  echo "Downloading semgrep-cli from ${download_url}"
-  mkdir -p $bin_install_path
-  curl -sL $download_url -o $tmp_bin_path
-
-  echo "Extracting ${tmp_bin_path}"
-  if [[ $filename == *tgz ]]
-  then
-    tar -zxf $tmp_bin_path --directory $tmp_path
-  else
-    unzip -o $tmp_bin_path -d $tmp_path
+  echo "Installing semgrep ${version} from PyPI"
+  "${venv_path}/bin/python" -m pip install --quiet --disable-pip-version-check --upgrade pip
+  # --only-binary keeps pip from trying to compile semgrep-core from source if
+  # no wheel matches this platform / Python version.
+  # Older semgrep releases pull in opentelemetry packages that import
+  # pkg_resources, which setuptools removed in v81, so keep an older one around.
+  if ! "${venv_path}/bin/python" -m pip install --quiet --disable-pip-version-check \
+    --only-binary semgrep "semgrep==${version}" "setuptools<81"; then
+    fail "pip could not install semgrep ${version}. Check that a wheel exists for this platform and that $("$python" --version 2>&1) meets its Python requirement (set ASDF_SEMGREP_PYTHON to use another interpreter)."
   fi
 
-  echo "Moving bin to ${bin_path}"
-  if [[ $filename == *tgz ]]
-  then
-    cp $tmp_path/semgrep-files/semgrep-core $bin_path
-  else
-    cp $tmp_path/artifacts/semgrep-core $bin_path
+  # Expose only the semgrep entry point so asdf does not shim python/pip.
+  mkdir -p "${install_path}/bin"
+  ln -sf "../venv/bin/semgrep" "${install_path}/bin/semgrep"
+
+  "${install_path}/bin/semgrep" --version >/dev/null ||
+    fail "semgrep ${version} was installed but does not run"
+
+  echo "semgrep ${version} installed"
+}
+
+# On failure, remove the partial install so asdf does not treat it as installed.
+cleanup_on_failure() {
+  local status=$?
+  if [ "$status" -ne 0 ]; then
+    rm -rf "$ASDF_INSTALL_PATH"
   fi
-
-  echo "Cleaning tmps..."
-  rm -rf $tmp_path $tmp_bin_path
-
-  echo "Run: asdf current semgrep-cli ${version}"
-  chmod a+x $bin_path
+  exit "$status"
 }
+trap cleanup_on_failure EXIT
 
-get_download_url() {
-  local filename="$1"
-  echo "https://github.com/returntocorp/semgrep/releases/download/v${version}/${filename}"
-}
-
-install_semgrep_cli $ASDF_INSTALL_TYPE $ASDF_INSTALL_VERSION $ASDF_INSTALL_PATH
+install_semgrep "$ASDF_INSTALL_VERSION" "$ASDF_INSTALL_PATH"

@@ -1,26 +1,27 @@
 #!/usr/bin/env bash
 
-set -o errexit
-set -o nounset
-set -o pipefail
+set -euo pipefail
 
-: "${GITHUB_API_TOKEN:=""}"
+# shellcheck source-path=SCRIPTDIR/..
+# shellcheck source=lib/utils.bash
+source "$(dirname "$0")/../lib/utils.bash"
 
-readonly RELEASES_URL="https://api.github.com/repos/returntocorp/semgrep/releases"
+python="$(find_python)"
 
-#
-# https://github.com/rbenv/ruby-build/blob/ac92ec0507fad718e7abcf13540641937ecfef3f/bin/ruby-build#L1201
-sort_versions() {
-  sed 'h; s/[+-]/./g; s/.p\([[:digit:]]\)/.z.\1/; s/$/.z/; G; s/\n/ /' | \
-    LC_ALL=C sort -t. -k 1,1 -k 2,2n -k 3,3n -k 4,4n -k 5,5n | awk '{print $2}'
-}
+# Print every non-yanked, final (non pre-release) version on PyPI that has at
+# least one wheel, oldest first, space separated.
+curl -fsSL "$PYPI_JSON_URL" | "$python" -c '
+import json, re, sys
 
-list_versions() {
-  cmd="curl -fsS --url $RELEASES_URL"
-  [ -n "$GITHUB_API_TOKEN" ] && cmd+=" -H 'Authorization: token $GITHUB_API_TOKEN'"
+releases = json.load(sys.stdin)["releases"]
+versions = []
+for version, files in releases.items():
+    if not re.fullmatch(r"\d+(\.\d+)*", version):
+        continue
+    if not any(f["packagetype"] == "bdist_wheel" and not f.get("yanked") for f in files):
+        continue
+    versions.append(version)
 
-  echo "$(eval $cmd | grep -oE "tag_name\": *\"v[0-9].*\"," | grep -vE "(v3\.[3-9]|v[4-9]).*" | sed 's/tag_name\": *\"v//;s/\",//')"
-}
-
-#
-echo "$(list_versions | sort_versions | tr '\n' ' ')"
+versions.sort(key=lambda v: tuple(int(p) for p in v.split(".")))
+print(" ".join(versions))
+'
