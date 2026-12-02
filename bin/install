@@ -39,7 +39,8 @@ install_semgrep() {
   mkdir -p "${install_path}/bin"
   ln -sf "../venv/bin/semgrep" "${install_path}/bin/semgrep"
 
-  "${install_path}/bin/semgrep" --version >/dev/null ||
+  # Skip semgrep's online "new version available" check for this smoke test.
+  SEMGREP_ENABLE_VERSION_CHECK=0 "${install_path}/bin/semgrep" --version >/dev/null ||
     fail "semgrep ${version} was installed but does not run"
 
   echo "semgrep ${version} installed"

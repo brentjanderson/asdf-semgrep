@@ -14,12 +14,24 @@ readonly PYPI_JSON_URL="https://pypi.org/pypi/semgrep/json"
 
 # Pick a Python interpreter. ASDF_SEMGREP_PYTHON overrides the search,
 # e.g. ASDF_SEMGREP_PYTHON=python3.12 asdf install semgrep latest
+is_usable_python() {
+  command -v "$1" >/dev/null 2>&1 &&
+    "$1" -c 'import sys, venv; sys.exit(0 if sys.version_info[0] == 3 else 1)' >/dev/null 2>&1
+}
+
 find_python() {
   local candidate
-  for candidate in "${ASDF_SEMGREP_PYTHON:-}" python3 python; do
-    [ -n "$candidate" ] || continue
-    if command -v "$candidate" >/dev/null 2>&1 &&
-      "$candidate" -c 'import sys, venv; sys.exit(0 if sys.version_info[0] == 3 else 1)' >/dev/null 2>&1; then
+
+  # An explicit choice is used as-is, never silently replaced.
+  if [ -n "${ASDF_SEMGREP_PYTHON:-}" ]; then
+    is_usable_python "$ASDF_SEMGREP_PYTHON" ||
+      fail "ASDF_SEMGREP_PYTHON=${ASDF_SEMGREP_PYTHON} is not a Python 3 interpreter with the venv module"
+    command -v "$ASDF_SEMGREP_PYTHON"
+    return 0
+  fi
+
+  for candidate in python3 python; do
+    if is_usable_python "$candidate"; then
       command -v "$candidate"
       return 0
     fi

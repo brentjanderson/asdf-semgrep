@@ -10,7 +10,11 @@ python="$(find_python)"
 
 # Print every non-yanked, final (non pre-release) version on PyPI that has at
 # least one wheel, oldest first, space separated.
-curl -fsSL "$PYPI_JSON_URL" | "$python" -c '
+# Fetch first so a network error stops here, without a Python traceback.
+releases_json="$(curl -fsSL "$PYPI_JSON_URL")" ||
+  fail "could not fetch the semgrep version list from ${PYPI_JSON_URL}"
+
+"$python" -c '
 import json, re, sys
 
 releases = json.load(sys.stdin)["releases"]
@@ -24,4 +28,4 @@ for version, files in releases.items():
 
 versions.sort(key=lambda v: tuple(int(p) for p in v.split(".")))
 print(" ".join(versions))
-'
+' <<<"$releases_json"
